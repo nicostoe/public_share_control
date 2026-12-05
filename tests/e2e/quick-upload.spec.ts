@@ -53,6 +53,35 @@ test('uploads several files, which appear without a reload', async ({ page, base
 	}
 })
 
+for (const [label, viewport] of [['desktop', { width: 1280, height: 800 }], ['phone', { width: 390, height: 844 }]] as const) {
+	test(`shows the upload progress in a row of its own below the toolbar (${label})`, async ({ page, baseURL }) => {
+		await page.setViewportSize(viewport)
+		await page.reload()
+		const progress = page.locator('[data-cy-psc-upload-progress]')
+		await expect(progress).toHaveCount(0)
+
+		// A slow connection keeps the upload running long enough to look at it.
+		const cdp = await page.context().newCDPSession(page)
+		await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 20, downloadThroughput: -1, uploadThroughput: 1024 * 1024 })
+		const name = `big-${Date.now()}.bin`
+		const chooser = page.waitForEvent('filechooser')
+		await page.getByRole('button', { name: 'Upload files' }).click()
+		await (await chooser).setFiles({ name, mimeType: 'application/octet-stream', buffer: Buffer.alloc(8 * 1024 * 1024, 1) })
+
+		await expect(progress.getByRole('progressbar', { name: 'Upload progress' })).toBeVisible()
+		await expect(progress).toContainText(/left/)
+		const button = await page.getByRole('button', { name: 'Upload files' }).boundingBox()
+		const box = await progress.boundingBox()
+		expect(box!.y).toBeGreaterThanOrEqual(button!.y + button!.height)
+		expect(box!.x + box!.width).toBeLessThanOrEqual(viewport.width)
+
+		await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 })
+		await expect(progress).toHaveCount(0, { timeout: 60_000 })
+		await expect(row(page, name)).toHaveCount(1)
+		expect((await dav(baseURL!, `${share.folder}/${name}`)).status).toBe(200)
+	})
+}
+
 test('is not offered on links without upload permission', async ({ page, baseURL }) => {
 	const readOnly = await testShare(baseURL!, 'PSC-E2E-ReadOnly', 1)
 	await page.goto(`/index.php/s/${readOnly.token}`)
