@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- Upload progress for the "Upload files" button: a slim progress bar with the
+  estimated time left, in a row of its own below the toolbar. Until now only a
+  spinner showed while files uploaded.
+
 ## [1.0.1]
 
 ### Changed
