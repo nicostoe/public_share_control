@@ -12,6 +12,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   estimated time left, in a row of its own below the toolbar. Until now only a
   spinner showed while files uploaded.
 
+### Security
+
+- Updated bundled libraries with known vulnerabilities: DOMPurify 3.5.1,
+  fast-xml-parser 5.12.1, follow-redirects 1.16.3 (plus build and test
+  tools).
+
 ## [1.0.1]
 
 ### Changed
