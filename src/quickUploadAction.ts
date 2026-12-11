@@ -5,15 +5,18 @@
 
 import type { IFolder, INode } from '@nextcloud/files'
 import type { IUpload } from '@nextcloud/files/upload'
+import type { App } from 'vue'
 import type { FileStat, ResponseDataDetailed } from 'webdav'
 
 import { mdiTrayArrowUp } from '@mdi/js'
 import { openConflictPicker, showError } from '@nextcloud/dialogs'
 import { emit } from '@nextcloud/event-bus'
-import { getUniqueName, Permission, registerFileListAction } from '@nextcloud/files'
+import { getUniqueName, Permission, registerFileListAction, registerFileListHeader } from '@nextcloud/files'
 import { getClient, getDefaultPropfind, getRootPath, resultToNode } from '@nextcloud/files/dav'
 import { getUploader, UploadStatus } from '@nextcloud/files/upload'
 import { t } from '@nextcloud/l10n'
+import { createApp } from 'vue'
+import UploadProgress from './components/UploadProgress.vue'
 import { logger } from './logger.ts'
 
 const UPLOAD_ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="${mdiTrayArrowUp}" /></svg>`
@@ -112,6 +115,35 @@ async function announceUploadedNodes(folderPath: string, names: string[]): Promi
 }
 
 /**
+ * Whether visitors may upload into the folder.
+ *
+ * @param folder the current folder
+ */
+function canUpload(folder: IFolder): boolean {
+	return (folder.permissions & Permission.CREATE) !== 0
+}
+
+let progressApp: App | null = null
+
+/**
+ * Register the upload progress row: a slim row of its own above the file
+ * list, shown while uploads are running.
+ */
+function registerUploadProgressHeader(): void {
+	registerFileListHeader({
+		id: 'public_share_control-upload-progress',
+		order: 0,
+		enabled: (folder) => canUpload(folder),
+		render(el) {
+			progressApp?.unmount()
+			progressApp = createApp(UploadProgress)
+			progressApp.mount(el)
+		},
+		updated() {},
+	})
+}
+
+/**
  * Register the "Upload files" button. File list actions appear in the toolbar
  * row next to "Public share", with their label visible at every width.
  */
@@ -121,7 +153,7 @@ export function registerQuickUploadAction(): void {
 		displayName: () => t('public_share_control', 'Upload files'),
 		iconSvgInline: () => UPLOAD_ICON,
 		order: 0,
-		enabled: ({ folder }) => (folder.permissions & Permission.CREATE) !== 0,
+		enabled: ({ folder }) => canUpload(folder),
 		async exec({ folder, contents }) {
 			const files = await pickFiles()
 			if (files.length === 0) {
@@ -154,4 +186,5 @@ export function registerQuickUploadAction(): void {
 			return true
 		},
 	})
+	registerUploadProgressHeader()
 }

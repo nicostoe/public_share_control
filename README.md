@@ -36,8 +36,9 @@ and restrictions — see [Admin settings](#admin-settings) below.
 **2. Quick-upload button.** Every public folder share with upload
 permission gets an "Upload files" button right next to "Public share" in
 the toolbar, so visitors don't need to open the "New" menu just to upload a
-file. Shown at every screen width, phone to desktop. Upload-only links (file
-requests) keep Nextcloud's own upload page.
+file. Shown at every screen width, phone to desktop. While files upload, a
+slim progress bar with the estimated time left appears below the toolbar.
+Upload-only links (file requests) keep Nextcloud's own upload page.
 
 ## Requirements
 
