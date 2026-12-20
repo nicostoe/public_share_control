@@ -1,13 +1,14 @@
 # SPDX-FileCopyrightText: 2026 Nico Störzbach
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Pushing a tag publishes a release, after every CI check has passed. The
-# workflow "Prepare release" starts it on its tag by workflow_dispatch (a tag
-# pushed with a workflow's own token starts no workflow):
-# - vX.Y.Z: a GitHub release with the signed package attached, then the
-#   same package in the Nextcloud app store.
-# - vX.Y.Z-rc.1 (release candidate): a GitHub pre-release with the unsigned
-#   package, nothing else.
+# Release: Actions → "Release" → Run workflow on main.
+# - stable: a GitHub release with the signed package attached, then the same
+#   package in the Nextcloud app store.
+# - rc (release candidate): a GitHub pre-release with the unsigned package,
+#   nothing else.
+# The release commit is pushed to a branch of its own and checked there. Only
+# after every check and the build have passed do main and the tag move to it,
+# so a run that fails before that leaves both untouched.
 # The private key and the app store token are secrets of the "appstore"
 # environment, used only by the final release jobs. Those never run npm, so
 # no dependency's install script runs next to the key.
@@ -16,9 +17,23 @@
 name: Release
 
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
+    inputs:
+      channel:
+        description: 'stable: a release. rc: a release candidate, on GitHub only.'
+        type: choice
+        options: [stable, rc]
+        default: stable
+      bump:
+        description: 'What comes after the latest release (1.1.0 → patch 1.1.1, minor 1.2.0, major 2.0.0)'
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+
+# One release at a time, so two runs can't pick the same version.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -28,39 +43,59 @@ defaults:
     shell: bash
 
 jobs:
-  version:
-    name: Check version and changelog
+  prepare:
+    name: Commit the version
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write # push the release commit to its branch
+    outputs:
+      version: ${{ steps.commit.outputs.version }}
+      commit: ${{ steps.commit.outputs.commit }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
-      - name: Tag, info.xml and package.json must agree
+      # bump-version.sh compares versions with PHP and sets them with npm.
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          coverage: none
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - name: Commit
+        id: commit
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          BUMP: ${{ inputs.bump }}
         run: |
-          if [ "$GITHUB_REF_TYPE" != tag ]; then
-            echo "::error::Run this workflow on a tag vX.Y.Z, not on $GITHUB_REF_NAME"
-            exit 1
-          fi
-          tag="${GITHUB_REF_NAME#v}"
-          info=$(sed -n 's:.*<version>\(.*\)</version>.*:\1:p' appinfo/info.xml)
-          pkg=$(node -p "require('./package.json').version")
-          if [ "$tag" != "$info" ] || [ "$tag" != "$pkg" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME, appinfo/info.xml ($info) and package.json ($pkg) must have the same version"
-            exit 1
-          fi
-
-      - name: CHANGELOG.md must have a section for this version
-        run: scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > /dev/null
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          output=$(scripts/prepare-release.sh "$CHANNEL" "$BUMP")
+          version=$(tail -n 1 <<< "$output")
+          git push --force origin "HEAD:refs/heads/release-build/v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          { echo "### Releasing v$version"; echo; scripts/release-notes.sh "$version"; } >> "$GITHUB_STEP_SUMMARY"
 
   ci:
-    needs: version
+    needs: prepare
     uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.prepare.outputs.commit }}
 
   build:
     name: Build
-    needs: ci
+    needs: [prepare, ci]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
 
       - uses: actions/setup-node@v7
         with:
@@ -80,13 +115,17 @@ jobs:
 
   prerelease:
     name: Publish pre-release (GitHub only)
-    needs: build
-    if: contains(github.ref_name, '-')
+    needs: [prepare, build]
+    if: inputs.channel == 'rc'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      TAG: v${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
 
       - uses: actions/download-artifact@v8
         with:
@@ -96,40 +135,60 @@ jobs:
         id: package
         run: |
           scripts/package.sh
-          echo "path=build/artifacts/public_share_control-${GITHUB_REF_NAME#v}.tar.gz" >> "$GITHUB_OUTPUT"
+          echo "path=build/artifacts/public_share_control-${TAG#v}.tar.gz" >> "$GITHUB_OUTPUT"
 
       - name: Keep the package as a workflow artifact too
         uses: actions/upload-artifact@v7
         with:
-          name: public_share_control-${{ github.ref_name }}
+          name: public_share_control-v${{ needs.prepare.outputs.version }}
           path: ${{ steps.package.outputs.path }}
           if-no-files-found: error
+
+      # Only now, with every check passed and the package built: main and the
+      # tag move to the release commit together. Fails without changing
+      # anything if main has moved on since the run started.
+      - name: Push main and the tag
+        env:
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+        run: |
+          # A re-run of this job finds the tag already in place.
+          if [ "$(git ls-remote origin "refs/tags/$TAG^{}" | cut -f1)" != "$COMMIT" ]; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git tag -a "$TAG" -m "Public Share Control ${TAG#v}"
+            git push --atomic origin "$COMMIT:refs/heads/main" "refs/tags/$TAG"
+          fi
+          git push origin --delete "release-build/$TAG" || true
 
       - name: Create GitHub pre-release
         env:
           GH_TOKEN: ${{ github.token }}
           PACKAGE: ${{ steps.package.outputs.path }}
         run: |
-          scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/notes.md"
-          gh release create "$GITHUB_REF_NAME" "$PACKAGE" \
+          scripts/release-notes.sh "${TAG#v}" > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" "$PACKAGE" \
             --verify-tag \
             --prerelease \
-            --title "$GITHUB_REF_NAME" \
+            --title "$TAG" \
             --notes-file "$RUNNER_TEMP/notes.md"
 
   release:
     name: Publish release (signed)
-    needs: build
-    if: ${{ !contains(github.ref_name, '-') }}
+    needs: [prepare, build]
+    if: inputs.channel == 'stable'
     runs-on: ubuntu-latest
     environment: appstore
     permissions:
       contents: write
+    env:
+      TAG: v${{ needs.prepare.outputs.version }}
     outputs:
       download: ${{ steps.publish.outputs.download }}
       signature: ${{ steps.package.outputs.signature }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
 
       - uses: actions/download-artifact@v8
         with:
@@ -146,16 +205,32 @@ jobs:
           trap 'rm -f "$key"' EXIT
           (umask 077 && printf '%s\n' "$APP_PRIVATE_KEY" > "$key")
           scripts/package.sh --sign "$key"
-          path="build/artifacts/public_share_control-${GITHUB_REF_NAME#v}.tar.gz"
+          path="build/artifacts/public_share_control-${TAG#v}.tar.gz"
           echo "path=$path" >> "$GITHUB_OUTPUT"
           echo "signature=$(cat "$path.sig")" >> "$GITHUB_OUTPUT"
 
       - name: Keep the package as a workflow artifact too
         uses: actions/upload-artifact@v7
         with:
-          name: public_share_control-${{ github.ref_name }}
+          name: public_share_control-v${{ needs.prepare.outputs.version }}
           path: ${{ steps.package.outputs.path }}
           if-no-files-found: error
+
+      # Only now, with every check passed and the package built: main and the
+      # tag move to the release commit together. Fails without changing
+      # anything if main has moved on since the run started.
+      - name: Push main and the tag
+        env:
+          COMMIT: ${{ needs.prepare.outputs.commit }}
+        run: |
+          # A re-run of this job finds the tag already in place.
+          if [ "$(git ls-remote origin "refs/tags/$TAG^{}" | cut -f1)" != "$COMMIT" ]; then
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git tag -a "$TAG" -m "Public Share Control ${TAG#v}"
+            git push --atomic origin "$COMMIT:refs/heads/main" "refs/tags/$TAG"
+          fi
+          git push origin --delete "release-build/$TAG" || true
 
       - name: Create GitHub release
         id: publish
@@ -163,18 +238,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PACKAGE: ${{ steps.package.outputs.path }}
         run: |
-          scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/notes.md"
-          gh release create "$GITHUB_REF_NAME" "$PACKAGE" \
+          scripts/release-notes.sh "${TAG#v}" > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" "$PACKAGE" \
             --verify-tag \
-            --title "$GITHUB_REF_NAME" \
+            --title "$TAG" \
             --notes-file "$RUNNER_TEMP/notes.md"
-          echo "download=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$(basename "$PACKAGE")" >> "$GITHUB_OUTPUT"
+          echo "download=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$TAG/$(basename "$PACKAGE")" >> "$GITHUB_OUTPUT"
 
   # A job of its own, so a failed upload can be re-run on its own: the
   # store then fetches the package already attached to the GitHub release.
   appstore:
     name: Publish in the Nextcloud app store
-    needs: release
+    needs: [prepare, release]
     runs-on: ubuntu-latest
     environment:
       name: appstore
