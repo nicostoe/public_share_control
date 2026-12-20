@@ -185,35 +185,17 @@ least Node 22.14.
 - **While developing:** commit and push as usual, and add every change users
   will notice to `CHANGELOG.md` under `## [Unreleased]`. Pushes to `main` only
   run CI — nothing is released.
-- **Release candidate**, to test a version on a real instance first:
-
-  ```bash
-  scripts/bump-version.sh 1.1.0-rc.1
-  git commit -am "Release 1.1.0-rc.1" && git push   # wait for CI to pass
-  git tag -a v1.1.0-rc.1 -m "Public Share Control 1.1.0-rc.1" && git push origin v1.1.0-rc.1
-  ```
-
-  Install the package from the pre-release on GitHub and test it. Another
-  round is `-rc.2`, `-rc.3`, …
-- **Final release, one click:** GitHub → Actions → **Prepare release** →
-  Run workflow (branch `main`, version `patch`, `minor`, `major` or e.g.
-  `1.1.0`). It picks the next version, fills an empty `## [Unreleased]`
-  with the pull requests merged since the last release, commits, tags and
-  starts the release.
-- **Final release by hand:**
-
-  ```bash
-  scripts/bump-version.sh 1.1.0
-  git commit -am "Release 1.1.0" && git push           # wait for CI to pass
-  git tag -a v1.1.0 -m "Public Share Control 1.1.0" && git push origin v1.1.0
-  ```
-
-- Pushing the tag runs all checks, then publishes a GitHub release with the
-  package attached. **Its notes come from `CHANGELOG.md`**: the version's
-  section, or `## [Unreleased]` for a pre-release. The tag message is only
-  stored with the tag.
-- **Only final releases go to the Nextcloud app store**, signed and uploaded
-  automatically. Pre-releases stay on GitHub, unsigned.
+- **Release:** GitHub → Actions → **Release** → Run workflow (branch `main`).
+  - `channel`: `stable` for a release, `rc` for a release candidate to test a
+    version on a real instance first.
+  - `bump`: `patch`, `minor` or `major`.
+- The run sets the version, runs all checks and only then updates `main`,
+  creates the tag and publishes. If the checks fail, nothing changes.
+- **Release notes come from `CHANGELOG.md`.** For a release, an empty
+  `## [Unreleased]` is filled with the pull requests merged since the last one.
+  A release candidate needs your entries there.
+- **Only releases go to the Nextcloud app store**, signed and uploaded
+  automatically. Release candidates stay on GitHub, unsigned.
 
 Details, e.g. which versions `bump-version.sh` accepts: "Releasing" in
 `AGENTS.md`.
