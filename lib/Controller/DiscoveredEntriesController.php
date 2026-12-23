@@ -32,6 +32,7 @@ final class DiscoveredEntriesController extends Controller {
 
 	/**
 	 * @param mixed $entries the complete list
+	 * @return JSONResponse<Http::STATUS_OK|Http::STATUS_BAD_REQUEST, array{}, array{}>
 	 */
 	#[FrontpageRoute(verb: 'POST', url: '/discovered-entries')]
 	public function update(mixed $entries = null): JSONResponse {
