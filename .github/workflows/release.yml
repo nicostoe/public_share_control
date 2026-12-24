@@ -126,6 +126,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.commit }}
+          # Without the history, git can't tell that the release commit
+          # follows main and rejects the push below.
+          fetch-depth: 0
 
       - uses: actions/download-artifact@v8
         with:
@@ -189,6 +192,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.commit }}
+          # Without the history, git can't tell that the release commit
+          # follows main and rejects the push below.
+          fetch-depth: 0
 
       - uses: actions/download-artifact@v8
         with:
