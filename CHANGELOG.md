@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.1]
+
+### Changed
+
+- Update all non-major dependencies (#21)
+- Lock file maintenance (#10)
+- One release workflow that tags only after all checks passed (#22)
+- Update all non-major dependencies (#23)
+- Fix Psalm 7.47 error in DiscoveredEntriesController (#25)
+- Fix the rejected push in the release workflow (#26)
+
 ## [1.1.0]
 
 ### Added
