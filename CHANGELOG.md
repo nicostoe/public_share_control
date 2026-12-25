@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Changed
+
+- On phones, the "Upload files" button has a full-width row of its own above
+  the file list, so it's easier to spot and no longer cuts off the folder name
+  in the toolbar. Its colors follow the instance's theming, in light and dark
+  mode. On wider screens it stays in the toolbar.
+
+### Fixed
+
+- Cancelling the dialog about existing files no longer reports the upload as
+  done.
+
 ## [1.1.1]
 
 ### Changed

@@ -9,14 +9,16 @@ import type { App } from 'vue'
 import type { FileStat, ResponseDataDetailed } from 'webdav'
 
 import { mdiTrayArrowUp } from '@mdi/js'
-import { openConflictPicker, showError } from '@nextcloud/dialogs'
+import { openConflictPicker, showError, showSuccess } from '@nextcloud/dialogs'
 import { emit } from '@nextcloud/event-bus'
 import { getUniqueName, Permission, registerFileListAction, registerFileListHeader } from '@nextcloud/files'
 import { getClient, getDefaultPropfind, getRootPath, resultToNode } from '@nextcloud/files/dav'
 import { getUploader, UploadStatus } from '@nextcloud/files/upload'
 import { t } from '@nextcloud/l10n'
+import { useIsSmallMobile } from '@nextcloud/vue/composables/useIsMobile'
 import { createApp } from 'vue'
 import UploadProgress from './components/UploadProgress.vue'
+import UploadRow from './components/UploadRow.vue'
 import { logger } from './logger.ts'
 
 const UPLOAD_ICON = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="${mdiTrayArrowUp}" /></svg>`
@@ -115,6 +117,60 @@ async function announceUploadedNodes(folderPath: string, names: string[]): Promi
 }
 
 /**
+ * Load a folder's current contents. File list headers, unlike file list
+ * actions, aren't given them.
+ *
+ * @param folder the folder to list
+ */
+async function fetchContents(folder: IFolder): Promise<INode[]> {
+	const result = await getClient().getDirectoryContents(`${getRootPath()}${folder.path}`, {
+		details: true,
+		data: getDefaultPropfind(),
+	}) as ResponseDataDetailed<FileStat[]>
+	return result.data.map((stat) => resultToNode(stat))
+}
+
+/**
+ * Let the visitor pick files and upload them into the folder. Resolves once
+ * all uploads are done: `true` if they succeeded, `false` if any failed, and
+ * `null` if nothing was uploaded.
+ *
+ * @param folder the target folder
+ * @param getContents provides the target folder's current contents
+ */
+async function pickAndUpload(folder: IFolder, getContents: () => INode[] | Promise<INode[]>): Promise<boolean | null> {
+	const files = await pickFiles()
+	if (files.length === 0) {
+		return null
+	}
+
+	let uploads: IUpload[]
+	try {
+		uploads = await getUploader(true).batchUpload(folder.path, files, {
+			callback: async () => resolveConflicts(files, folder, await getContents()),
+		})
+	} catch (error) {
+		logger.error('Quick upload failed', { error })
+		showError(t('public_share_control', 'Failed to upload files'))
+		return false
+	}
+
+	// One upload per file plus one for the batch. A file's final name ends
+	// its `source` (not URL-encoded) and may differ from the picked name.
+	const settled = await Promise.all(uploads.map(waitForUpload))
+	const uploadedNames = settled
+		.filter((upload) => upload.status === UploadStatus.FINISHED && upload.children.length === 0)
+		.map((upload) => upload.source.slice(upload.source.lastIndexOf('/') + 1))
+	await announceUploadedNodes(folder.path, uploadedNames)
+
+	if (settled.some((upload) => upload.status === UploadStatus.FAILED)) {
+		showError(t('public_share_control', 'Failed to upload files'))
+		return false
+	}
+	return uploadedNames.length > 0 ? true : null
+}
+
+/**
  * Whether visitors may upload into the folder.
  *
  * @param folder the current folder
@@ -132,7 +188,7 @@ let progressApp: App | null = null
 function registerUploadProgressHeader(): void {
 	registerFileListHeader({
 		id: 'public_share_control-upload-progress',
-		order: 0,
+		order: 1,
 		enabled: (folder) => canUpload(folder),
 		render(el) {
 			progressApp?.unmount()
@@ -144,47 +200,66 @@ function registerUploadProgressHeader(): void {
 }
 
 /**
- * Register the "Upload files" button. File list actions appear in the toolbar
- * row next to "Public share", with their label visible at every width.
+ * Register the button in the toolbar row next to "Public share", with its
+ * label visible.
  */
-export function registerQuickUploadAction(): void {
+function registerToolbarButton(): void {
 	registerFileListAction({
 		id: 'public_share_control-quick-upload',
 		displayName: () => t('public_share_control', 'Upload files'),
 		iconSvgInline: () => UPLOAD_ICON,
 		order: 0,
 		enabled: ({ folder }) => canUpload(folder),
-		async exec({ folder, contents }) {
-			const files = await pickFiles()
-			if (files.length === 0) {
-				return null
-			}
+		exec: ({ folder, contents }) => pickAndUpload(folder, () => contents),
+	})
+}
 
-			let uploads: IUpload[]
-			try {
-				uploads = await getUploader(true).batchUpload(folder.path, files, {
-					callback: () => resolveConflicts(files, folder, contents),
-				})
-			} catch (error) {
-				logger.error('Quick upload failed', { error })
-				showError(t('public_share_control', 'Failed to upload files'))
-				return false
-			}
+let rowApp: App | null = null
 
-			// One upload per file plus one for the batch. A file's final name ends
-			// its `source` (not URL-encoded) and may differ from the picked name.
-			const settled = await Promise.all(uploads.map(waitForUpload))
-			const uploadedNames = settled
-				.filter((upload) => upload.status === UploadStatus.FINISHED && upload.children.length === 0)
-				.map((upload) => upload.source.slice(upload.source.lastIndexOf('/') + 1))
-			await announceUploadedNodes(folder.path, uploadedNames)
+/**
+ * Register the button as a full-width row of its own above the file list.
+ */
+function registerButtonRow(): void {
+	let currentFolder: IFolder
 
-			if (settled.some((upload) => upload.status === UploadStatus.FAILED)) {
-				showError(t('public_share_control', 'Failed to upload files'))
-				return false
-			}
-			return true
+	/**
+	 * Upload into the folder open at the time of the click. The Files app
+	 * confirms successful file list actions itself, but not this button.
+	 */
+	async function upload(): Promise<void> {
+		const folder = currentFolder
+		if (await pickAndUpload(folder, () => fetchContents(folder))) {
+			showSuccess(t('public_share_control', 'Files uploaded'))
+		}
+	}
+
+	registerFileListHeader({
+		id: 'public_share_control-quick-upload-row',
+		order: 0,
+		enabled: (folder) => canUpload(folder),
+		render(el, folder) {
+			currentFolder = folder
+			rowApp?.unmount()
+			rowApp = createApp(UploadRow, { upload })
+			rowApp.mount(el)
+		},
+		updated(folder) {
+			currentFolder = folder
 		},
 	})
+}
+
+/**
+ * Register the "Upload files" button: a row of its own on phones, where the
+ * toolbar is too narrow for it, and part of the toolbar otherwise. Decided
+ * once per page load, because the Files app doesn't re-check a file list
+ * action when the width changes; so there is always exactly one button.
+ */
+export function registerQuickUploadAction(): void {
+	if (useIsSmallMobile().value) {
+		registerButtonRow()
+	} else {
+		registerToolbarButton()
+	}
 	registerUploadProgressHeader()
 }

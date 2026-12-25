@@ -36,7 +36,8 @@ and restrictions — see [Admin settings](#admin-settings) below.
 **2. Quick-upload button.** Every public folder share with upload
 permission gets an "Upload files" button right next to "Public share" in
 the toolbar, so visitors don't need to open the "New" menu just to upload a
-file. Shown at every screen width, phone to desktop. While files upload, a
+file. On phones, the button has a full-width row of its own above the file
+list, in the colors of your Nextcloud theme. While files upload, a
 slim progress bar with the estimated time left appears below the toolbar.
 Upload-only links (file requests) keep Nextcloud's own upload page.
 
@@ -120,7 +121,7 @@ What stays behind has no effect:
    you unchecked (plus anything an admin forbade instance-wide, which is
    always hidden and can't be re-enabled per link). "Upload from device" is
    unaffected.
-4. The "Upload files" button next to "Public share" needs no setup — it
+4. The "Upload files" button above the file list needs no setup — it
    appears automatically on every folder share that allows uploads (except
    upload-only file requests), unless an admin turned it off instance-wide.
 
