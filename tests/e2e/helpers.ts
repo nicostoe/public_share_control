@@ -37,6 +37,19 @@ export async function setAppConfig(baseURL: string, key: string, value: string):
 }
 
 /**
+ * Set the instance's primary color (Administration settings → Theming), or
+ * go back to Nextcloud's own.
+ *
+ * @param baseURL the instance's base URL
+ * @param color the color as `#rrggbb`, or null for the default
+ */
+export async function setPrimaryColor(baseURL: string, color: string | null): Promise<void> {
+	await appConfigRequest(baseURL, 'primary_color', color === null
+		? { method: 'DELETE' }
+		: { method: 'POST', body: new URLSearchParams({ value: color }) }, 'theming')
+}
+
+/**
  * Remove all of this app's admin settings and discovered entries again.
  *
  * @param baseURL the instance's base URL
@@ -114,19 +127,20 @@ export async function postDiscoveredEntries(page: Page, body: unknown): Promise<
 }
 
 /**
- * Request to the provisioning API's app config endpoint for this app.
+ * Request to the provisioning API's app config endpoint.
  *
  * @param baseURL the instance's base URL
  * @param key the app config key
  * @param init fetch options
+ * @param app the app the key belongs to, by default this one
  */
-async function appConfigRequest(baseURL: string, key: string, init: RequestInit): Promise<void> {
-	const response = await fetch(`${baseURL}/ocs/v2.php/apps/provisioning_api/api/v1/config/apps/public_share_control/${key}`, {
+async function appConfigRequest(baseURL: string, key: string, init: RequestInit, app = 'public_share_control'): Promise<void> {
+	const response = await fetch(`${baseURL}/ocs/v2.php/apps/provisioning_api/api/v1/config/apps/${app}/${key}`, {
 		...init,
 		headers: { Authorization: AUTH, 'OCS-APIRequest': 'true' },
 	})
 	if (!response.ok) {
-		throw new Error(`App config request for ${key} failed: HTTP ${response.status}`)
+		throw new Error(`App config request for ${app}/${key} failed: HTTP ${response.status}`)
 	}
 }
 
