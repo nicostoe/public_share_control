@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.2.0]
+
 ### Changed
 
 - On phones, the "Upload files" button has a full-width row of its own above
