@@ -80,12 +80,34 @@ test('sharing sidebar', async ({ page }) => {
 	await page.screenshot({ path: 'screenshots/sharing-sidebar.png', animations: 'disabled' })
 })
 
-test('public page', async ({ page }) => {
-	await page.goto(`/index.php/s/${share.token}`)
-	await page.locator('[data-cy-files-list-row-name="Timeline.md"]').waitFor()
-	await page.getByRole('button', { name: /^New$/ }).first().click()
-	await page.getByRole('menuitem', { name: 'New folder' }).waitFor()
-	// File type icons and previews load lazily.
-	await page.waitForLoadState('networkidle')
-	await page.screenshot({ path: 'screenshots/public-page.png', animations: 'disabled' })
+test('public page', async ({ browser, baseURL }) => {
+	const images: string[] = []
+	for (const { width, isMobile } of [{ width: 1100, isMobile: false }, { width: 390, isMobile: true }]) {
+		const context = await browser.newContext({ baseURL, viewport: { width, height: 760 }, isMobile, hasTouch: isMobile, deviceScaleFactor: 2, locale: 'en-US' })
+		const page = await context.newPage()
+		await page.goto(`/index.php/s/${share.token}`)
+		await page.locator('[data-cy-files-list-row-name="Timeline.md"]').waitFor()
+		await page.getByRole('button', { name: 'Upload files' }).waitFor()
+		if (!isMobile) {
+			await page.getByRole('button', { name: /^New$/ }).first().click()
+			await page.getByRole('menuitem', { name: 'New folder' }).waitFor()
+		}
+		// File type icons and previews load lazily.
+		await page.waitForLoadState('networkidle')
+		images.push((await page.screenshot({ animations: 'disabled' })).toString('base64'))
+		await context.close()
+	}
+
+	// Computer and phone side by side in one picture, each at its real size.
+	const context = await browser.newContext({ viewport: { width: 1610, height: 840 }, deviceScaleFactor: 2 })
+	const page = await context.newPage()
+	await page.setContent(`
+		<style>
+			body { margin: 0; padding: 40px; display: flex; gap: 40px; background: #dbe7f0; }
+			img { height: 760px; border-radius: 16px; box-shadow: 0 6px 24px rgb(0 0 0 / 25%); }
+		</style>
+		${images.map((image) => `<img src="data:image/png;base64,${image}">`).join('')}
+	`)
+	await page.screenshot({ path: 'screenshots/public-page.png' })
+	await context.close()
 })
